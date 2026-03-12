@@ -18,6 +18,7 @@ import {
 } from './descriptions';
 
 import * as handlers from './handlers';
+import type { CoginitiResource, CatalogOperation, ExecuteOperation, ScimOperation } from './types';
 
 export class Coginiti implements INodeType {
 	description: INodeTypeDescription = {
@@ -53,7 +54,7 @@ export class Coginiti implements INodeType {
 					{
 						name: 'Catalog',
 						value: 'catalog',
-						description: 'Browse catalog assets',
+						description: 'Browse and manage catalog items',
 					},
 					{
 						name: 'Execute',
@@ -97,7 +98,7 @@ export class Coginiti implements INodeType {
 		const returnData: INodeExecutionData[] = [];
 
 		// Get common parameters once per batch
-		const resource = this.getNodeParameter('resource', 0) as string;
+		const resource = this.getNodeParameter('resource', 0) as CoginitiResource;
 		const operation = this.getNodeParameter('operation', 0) as string;
 
 		// Process each item
@@ -106,41 +107,35 @@ export class Coginiti implements INodeType {
 				let newItem: INodeExecutionData;
 
 				// Delegate to appropriate handler based on resource
-				if (resource === 'catalog') {
-					newItem = await handlers.catalog.execute.call(this, items[i], i, operation);
-				} else if (resource === 'execute') {
-					newItem = await handlers.execute.execute.call(this, items[i], i, operation);
-				} else if (resource === 'user' || resource === 'group') {
-					newItem = await handlers.scim.execute.call(this, items[i], i, operation);
-				} else {
-					throw new NodeOperationError(
-						this.getNode(),
-						`Unknown resource: ${resource}`,
-						{ itemIndex: i },
-					);
+				switch (resource) {
+					case 'catalog':
+						newItem = await handlers.catalog.execute.call(this, items[i], i, operation as CatalogOperation);
+						break;
+					case 'execute':
+						newItem = await handlers.execute.execute.call(this, items[i], i, operation as ExecuteOperation);
+						break;
+					case 'user':
+					case 'group':
+						newItem = await handlers.scim.execute.call(this, items[i], i, operation as ScimOperation);
+						break;
+					default:
+						throw new NodeOperationError(
+							this.getNode(),
+							`Unknown resource: ${resource}`,
+							{ itemIndex: i },
+						);
 				}
 
 				returnData.push(newItem);
 			} catch (error) {
-				// Improved error handling
 				if (this.continueOnFail()) {
-					const errorMessage = error instanceof Error ? error.message : String(error);
 					returnData.push({
-						json: {
-							error: errorMessage,
-							resource,
-							operation,
-							itemIndex: i,
-						},
+						json: { error: (error as Error).message },
 						pairedItem: { item: i },
 					});
 					continue;
 				}
-				throw new NodeOperationError(
-					this.getNode(),
-					error instanceof Error ? error : new Error(String(error)),
-					{ itemIndex: i },
-				);
+				throw error;
 			}
 		}
 

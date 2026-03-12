@@ -4,15 +4,8 @@
 
 export type CoginitiResource = 'catalog' | 'execute' | 'user' | 'group';
 
-export type CatalogOperation = 'listAssets' | 'getAsset';
+export type CatalogOperation = 'listAssets' | 'getAsset' | 'createAsset' | 'createFolder' | 'updateAsset' | 'updateFolder' | 'deleteAsset' | 'deleteFolder';
 
-export type ExecuteOperation = 'executeScript' | 'executeBlock';
+export type ExecuteOperation = 'executeScript' | 'executeBlock' | 'executeSQL';
 
 export type ScimOperation = 'create' | 'get' | 'list' | 'update' | 'delete';
-
-export type CoginitiOperation = CatalogOperation | ExecuteOperation | ScimOperation;
-
-export interface CoginitiCredentials {
-	hostname: string;
-	apiKey: string;
-}

@@ -26,7 +26,7 @@ export const blockJson: INodeProperties[] = [
 	},
 ];
 
-export const scriptJson: INodeProperties[] = [
+export const blockManual: INodeProperties[] = [
 	// ----------------------------------------
 	// Arguments: Manual Mode (only for executeBlock)
 	// ----------------------------------------

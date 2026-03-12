@@ -3,9 +3,10 @@ import type {
 	IExecuteFunctions,
 	IHttpRequestMethods,
 	IHttpRequestOptions,
+	IN8nHttpFullResponse,
 	JsonObject,
 } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 
 /**
  * Base API version path - centralized for easy upgrades
@@ -26,47 +27,99 @@ export async function coginitiApiRequest(
 	body?: IDataObject | string,
 	qs?: IDataObject,
 	option: IDataObject = {},
-): Promise<IDataObject> {
+): Promise<IN8nHttpFullResponse> {
 	const credentials = await this.getCredentials('coginitiApi');
 	const hostname = credentials.hostname as string;
+	const defaultHeaders = {
+		'user-agent': 'n8n',
+		Accept: 'application/json',
+		'Content-Type': 'application/json',
+	};
+
+	const { headers: customHeaders, ...otherOptions } = option;
 
 	const options: IHttpRequestOptions = {
 		method,
 		url: `${hostname}${API_BASE_VERSION}${endpoint}`,
 		headers: {
-			'user-agent': 'n8n',
-			Accept: 'application/json',
-			'Content-Type': 'application/json',
+			...defaultHeaders,
+			...(customHeaders as IDataObject ?? {}),
 		},
 		qs,
 		body,
 		json: true,
-		...option,
+		returnFullResponse: true,
+		ignoreHttpStatusErrors: true,
+		...otherOptions,
 	};
 
+	let response;
 	try {
-		return await this.helpers.httpRequestWithAuthentication.call(this, 'coginitiApi', options);
+		//console.log(`=== Request: ${JSON.stringify(options, null, '\t')}`);
+		response = await this.helpers.httpRequestWithAuthentication.call(this, 'coginitiApi', options);
+		//console.log(`=== Response: ${JSON.stringify(response, null, '\t')}`);
+		if (response.statusCode >= 200 && response.statusCode < 300) {
+			return response;
+		}
 	} catch (error) {
 		throw new NodeOperationError(this.getNode(), error as Error);
 	}
+
+	const errorMessage = response.body?.detail || response.body?.message || response.statusMessage || 'Unknown error';
+	throw new NodeApiError(this.getNode(), response as JsonObject, {
+		message: errorMessage,
+		httpCode: response.statusCode,
+	});
 }
 
 /**
  * Parse JSON parameter safely
  */
-export function parseJsonParameter(
+export function getJsonParameter(
 	context: IExecuteFunctions,
-	paramValue: string,
-	paramName: string,
+	name: string,
+	itemIndex: number,
+	fallback?: string,
 ): JsonObject {
+	const value = getStringParameter(context, name, itemIndex, fallback);
+
 	try {
-		return JSON.parse(paramValue);
+		return JSON.parse(value);
 	} catch (error) {
 		throw new NodeOperationError(
 			context.getNode(),
-			`Invalid JSON in ${paramName}: ${(error as Error).message}`,
+			`Invalid JSON in ${name}: ${(error as Error).message}`,
 		);
 	}
+}
+
+export function getStringParameter(
+    context: IExecuteFunctions,
+    name: string,
+    itemIndex: number,
+    fallback?: string,
+): string {
+	const value = fallback !== undefined
+		? context.getNodeParameter(name, itemIndex, fallback)
+		: context.getNodeParameter(name, itemIndex);
+
+	if (typeof value !== 'string') {
+		throw new NodeOperationError(
+		context.getNode(),
+		`Parameter "${name}" expected a string, got ${typeof value}`,
+		{ itemIndex },
+		);
+	}
+	return value;
+}
+
+/**
+ * Encode a multi-segment path for safe URL interpolation.
+ * Encodes each segment individually, preserving '/' as separator.
+ * e.g. "@Personal/Reports/My Project" → "@Personal/Reports/My%20Project"
+ */
+export function encodePathSegments(path: string): string {
+	return path.split('/').map(encodeURIComponent).join('/');
 }
 
 /**
