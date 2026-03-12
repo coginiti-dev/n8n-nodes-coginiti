@@ -1,4 +1,5 @@
 dist
 node_modules
 temp
+n8n.io
 *.tgz

@@ -1,5 +1,7 @@
 import type { IDataObject, IExecuteFunctions, IHttpRequestMethods, INodeExecutionData } from 'n8n-workflow';
-import { buildScimListQuery, parseJsonParameter, coginitiApiRequest } from '../GenericFunctions';
+import { NodeOperationError } from 'n8n-workflow';
+import { buildScimListQuery, getJsonParameter, getStringParameter, coginitiApiRequest } from '../GenericFunctions';
+import type { ScimOperation } from '../types';
 
 /**
  * Handle SCIM operations (user and group management)
@@ -7,59 +9,91 @@ import { buildScimListQuery, parseJsonParameter, coginitiApiRequest } from '../G
  */
 export async function execute(
 	this: IExecuteFunctions,
-	item: INodeExecutionData,
+	_item: INodeExecutionData,
 	itemIndex: number,
-	operation: string,
+	operation: ScimOperation,
 ): Promise<INodeExecutionData> {
 	// Extract resource parameter directly
-	const resource = this.getNodeParameter('resource', 0) as 'user' | 'group';
+	const resource = this.getNodeParameter('resource', itemIndex) as 'user' | 'group';
 
 	let endpoint = ''; // No /api/v1 prefix - added by coginitiApiRequest
 
 	// Determine base endpoint based on resource type
-	if (resource === 'user') {
-		endpoint = '/scim/v2/Users';
-	} else {
-		endpoint = '/scim/v2/Groups';
-	}
+	switch (resource) {
+		case 'user':
+			endpoint = '/scim/v2/Users';
+			break;
+		case 'group':
+			endpoint = '/scim/v2/Groups';
+			break;
+		default:
+			throw new NodeOperationError(
+				this.getNode(),
+				`Unknown resource: ${resource}`,
+				{ itemIndex: itemIndex },
+			);
+	}	
 
 	let method: IHttpRequestMethods = 'GET';
 	let body: IDataObject | undefined = undefined;
 	const query: IDataObject = {};
 
 	// Handle different operations - extract parameters here
-	if (operation === 'list') {
-		const count = this.getNodeParameter('count', itemIndex, 50) as number;
-		const startIndex = this.getNodeParameter('startIndex', itemIndex, 1) as number;
-		const filter = this.getNodeParameter('filter', itemIndex, '') as string;
+	switch (operation) {
+		case 'list':
+			{
+				const count = this.getNodeParameter('count', itemIndex, 50) as number;
+				const startIndex = this.getNodeParameter('startIndex', itemIndex, 1) as number;
+				const filter = getStringParameter(this, 'filter', itemIndex, '');
 
-		Object.assign(query, buildScimListQuery(count, startIndex, filter));
-		method = 'GET';
-	} else if (operation === 'create') {
-		const dataStr = this.getNodeParameter('resourceData', itemIndex) as string;
-		body = parseJsonParameter(this, dataStr, 'resourceData');
-		method = 'POST';
-	} else if (operation === 'get' || operation === 'update' || operation === 'delete') {
-		// Operations that require resourceId
-		const resourceId = this.getNodeParameter('resourceId', itemIndex) as string;
-		endpoint = `${endpoint}/${resourceId}`;
-
-		if (operation === 'get') {
-			method = 'GET';
-		} else if (operation === 'delete') {
-			method = 'DELETE';
-		} else if (operation === 'update') {
-			const dataStr = this.getNodeParameter('resourceData', itemIndex) as string;
-			body = parseJsonParameter(this, dataStr, 'resourceData');
-			method = 'PUT';
-		}
-	}
+				Object.assign(query, buildScimListQuery(count, startIndex, filter));
+				method = 'GET';
+			}
+			break;
+		case 'create':
+			body = getJsonParameter(this, 'resourceData', itemIndex);
+			method = 'POST';
+			break;
+		case 'get':
+		case 'update':
+		case 'delete':
+			{
+				// Operations that require resourceId
+				const resourceId = getStringParameter(this, 'resourceId', itemIndex);
+				endpoint = `${endpoint}/${encodeURIComponent(resourceId)}`;
+				switch (operation) {
+					case 'get':
+						method = 'GET';
+						break;
+					case 'update':
+						body = getJsonParameter(this, 'resourceData', itemIndex);
+						method = 'PUT';
+						break;
+					case 'delete':
+						method = 'DELETE';
+						break;
+					default:
+						throw new NodeOperationError(
+							this.getNode(),
+							`Unsupported operation: ${operation}`,
+							{ itemIndex: itemIndex },
+						);
+				}
+			}
+			break;
+		default:
+			throw new NodeOperationError(
+				this.getNode(),
+				`Unsupported operation: ${operation}`,
+				{ itemIndex: itemIndex },
+			);
+	}		
 
 	// Make API request using centralized wrapper
 	const response = await coginitiApiRequest.call(this, method, endpoint, body, query);
 
 	// Return ready INodeExecutionData
-	const responseData = response || { success: true };
+	const responseData = (response.body as IDataObject) || { statusCode: response.statusCode, statusMessage: response.statusMessage };
 	return {
 		json: responseData,
 		pairedItem: { item: itemIndex },

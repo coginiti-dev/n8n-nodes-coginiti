@@ -1,6 +1,6 @@
 import type { INodeProperties } from 'n8n-workflow';
 import * as executeArgumentsDescriptions from './ExecuteArgumentsDescription';
-import * as executeParamsDescritions from './ExecuteParamsDescription';
+import * as executeParamsDescriptions from './ExecuteParamsDescription';
 
 export type ExecuteMode = 'manual' | 'json';
 
@@ -20,14 +20,20 @@ export const executeOperations: INodeProperties[] = [
 			{
 				name: 'Execute Block',
 				value: 'executeBlock',
-				description: 'Execute a CoginitiScript block',
+				description: 'Execute a specific CoginitiScript block from a catalog asset',
 				action: 'Execute block',
 			},
 			{
 				name: 'Execute Script',
 				value: 'executeScript',
-				description: 'Execute a SQL script from catalog',
+				description: 'Execute a script from the catalog and get a single result set. If the script produces multiple result sets, only the first one is returned.',
 				action: 'Execute script',
+			},
+			{
+				name: 'Execute SQL',
+				value: 'executeSQL',
+				description: 'Execute a SQL query directly against a connection and get a single result set. This endpoint lets you run queries without first saving them as catalog assets.',
+				action: 'Execute SQL',
 			},
 		],
 		default: 'executeScript',
@@ -88,9 +94,6 @@ export const executeFields: INodeProperties[] = [
 		description: 'Name of the block to execute',
 	},
 
-	// ----------------------------------------
-	// execute: common fields
-	// ----------------------------------------
 	{
 		displayName: 'Connection Name',
 		name: 'connectionName',
@@ -105,6 +108,35 @@ export const executeFields: INodeProperties[] = [
 		placeholder: 'My Connection',
 		description: 'Name of the database connection',
 	},
+	{
+		displayName: 'Connection Overrides',
+		name: 'overridesSqlManual',
+		type: 'assignmentCollection',
+		displayOptions: {
+			show: {
+				resource: ['execute'],
+				operation: ['executeSQL'],
+			},
+		},
+		default: {},
+		hint: 'Override connection settings for this SQL execution, e.g. database, schema',
+	},
+	{
+		displayName: 'SQL Query',
+		name: 'sqlQuery',
+		type: 'string',
+		displayOptions: {
+			show: {
+				resource: ['execute'],
+				operation: ['executeSQL'],
+			},
+		},
+		default: '',
+		required: true,
+		placeholder: 'SELECT order_date, SUM(amount) FROM fact_orders GROUP BY order_date',
+		description: 'SQL query to execute',
+	},
+
 
 	// ----------------------------------------
 	// Arguments
@@ -139,7 +171,7 @@ export const executeFields: INodeProperties[] = [
 		description: 'How to specify arguments',
 	},
 	...executeArgumentsDescriptions.blockJson,
-	...executeArgumentsDescriptions.scriptJson,
+	...executeArgumentsDescriptions.blockManual,
 
 	// ----------------------------------------
 	// Parameters
@@ -155,7 +187,7 @@ export const executeFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['execute'],
-				operation: ['executeScript', 'executeBlock'],
+				operation: ['executeScript', 'executeBlock', 'executeSQL'],
 			},
 		},
 		options: [
@@ -173,10 +205,12 @@ export const executeFields: INodeProperties[] = [
 		default: 'manual',
 		description: 'How to specify parameters',
 	},
-	...executeParamsDescritions.blockJson,
-	...executeParamsDescritions.blockManual,
-	...executeParamsDescritions.scriptJson,
-	...executeParamsDescritions.scriptManual,
+	...executeParamsDescriptions.blockJson,
+	...executeParamsDescriptions.blockManual,
+	...executeParamsDescriptions.scriptJson,
+	...executeParamsDescriptions.scriptManual,
+	...executeParamsDescriptions.sqlJson,
+	...executeParamsDescriptions.sqlManual,
 
 
 	// ----------------------------------------
@@ -189,7 +223,7 @@ export const executeFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['execute'],
-				operation: ['executeScript', 'executeBlock'],
+				operation: ['executeScript', 'executeBlock', 'executeSQL'],
 			},
 		},
 		options: [

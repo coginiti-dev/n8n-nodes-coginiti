@@ -5,8 +5,9 @@ import type {
 	INodeExecutionData,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
-import { parseJsonParameter, coginitiApiRequest } from '../GenericFunctions';
+import { getJsonParameter, coginitiApiRequest, getStringParameter } from '../GenericFunctions';
 import type { ExecuteMode } from '../descriptions/ExecuteDescription';
+import type { ExecuteOperation } from '../types';
 
 /**
  * Convert manual mode assignmentCollection to object
@@ -32,77 +33,96 @@ export async function execute(
 	this: IExecuteFunctions,
 	_item: INodeExecutionData,
 	itemIndex: number,
-	operation: string,
+	operation: ExecuteOperation,
 ): Promise<INodeExecutionData> {
 	// Extract common parameters
-	const connectionName = this.getNodeParameter('connectionName', itemIndex) as string;
-	const projectVersion = this.getNodeParameter('projectVersion', itemIndex, '') as string;
-	const responseFormat = this.getNodeParameter(
-		'responseFormat',
-		itemIndex,
-		'application/json',
-	) as string;
+	const connectionName = getStringParameter(this, 'connectionName', itemIndex);
+	const projectVersion = getStringParameter(this, 'projectVersion', itemIndex, '');
+	const responseFormat = getStringParameter(this, 'responseFormat', itemIndex, 'application/json');
 
-	let endpoint = '/exec'; // No /api/v1 prefix - added by coginitiApiRequest
+	let endpoint = '';
 
-	const body: IDataObject = {
+	const requestBody: IDataObject = {
 		connection: { name: connectionName },
 	};
 
 	if (projectVersion) {
-		body.project_version = projectVersion;
+		requestBody.project_version = projectVersion;
 	}
 
 	// Build request based on operation - extract parameters here
 	if (operation === 'executeScript') {
-		endpoint = `${endpoint}/script`;
-		body.path = this.getNodeParameter('executePath', itemIndex) as string;
+		endpoint = `/exec/script`;
+		requestBody.path = getStringParameter(this, 'executePath', itemIndex);
 
 		// Handle parameters mode
-		const modeParams = this.getNodeParameter('modeParams', itemIndex, 'manual') as ExecuteMode;
+		const modeParams = getStringParameter(this, 'modeParams', itemIndex, 'manual') as ExecuteMode;
 		if (modeParams === 'manual') {
 			const assignmentCollection = this.getNodeParameter(
 				'paramsScriptManual',
 				itemIndex,
 				{},
 			) as AssignmentCollectionValue;
-			body.params = convertAssignmentCollectionToObject(assignmentCollection);
+			requestBody.params = convertAssignmentCollectionToObject(assignmentCollection);
 		} else {
-			const params = this.getNodeParameter('paramsScriptJson', itemIndex, '{}') as string;
-			body.params = parseJsonParameter(this, params, 'Parameters');
+			requestBody.params = getJsonParameter(this, 'paramsScriptJson', itemIndex, '{}');
 		}
 	} else if (operation === 'executeBlock') {
-		endpoint = `${endpoint}/block`;
-		body.package = this.getNodeParameter('package', itemIndex) as string;
-		body.block_name = this.getNodeParameter('blockName', itemIndex) as string;
+		endpoint = `/exec/block`;
+		requestBody.package = getStringParameter(this, 'package', itemIndex);
+		requestBody.block_name = getStringParameter(this, 'blockName', itemIndex);
 
 		// Handle parameters mode
-		const modeParams = this.getNodeParameter('modeParams', itemIndex, 'manual') as string;
+		const modeParams = getStringParameter(this, 'modeParams', itemIndex, 'manual') as ExecuteMode;
 		if (modeParams === 'manual') {
 			const assignmentCollection = this.getNodeParameter(
 				'paramsBlockManual',
 				itemIndex,
 				{},
 			) as AssignmentCollectionValue;
-			body.params = convertAssignmentCollectionToObject(assignmentCollection);
+			requestBody.params = convertAssignmentCollectionToObject(assignmentCollection);
 		} else {
-			const params = this.getNodeParameter('paramsBlockJson', itemIndex, '{}') as string;
-			body.params = parseJsonParameter(this, params, 'Parameters');
+			requestBody.params = getJsonParameter(this, 'paramsBlockJson', itemIndex, '{}');
 		}
 
 		// Handle arguments mode
-		const argsMode = this.getNodeParameter('modeArguments', itemIndex, 'manual') as string;
+		const argsMode = getStringParameter(this, 'modeArguments', itemIndex, 'manual');
 		if (argsMode === 'manual') {
 			const assignmentCollection = this.getNodeParameter(
 				'argumentsBlockManual',
 				itemIndex,
 				{},
 			) as AssignmentCollectionValue;
-			body.args = convertAssignmentCollectionToObject(assignmentCollection);
+			requestBody.args = convertAssignmentCollectionToObject(assignmentCollection);
 		} else {
-			const args = this.getNodeParameter('argumentsBlockJson', itemIndex, '{}') as string;
-			body.args = parseJsonParameter(this, args, 'Arguments');
+			requestBody.args = getJsonParameter(this, 'argumentsBlockJson', itemIndex, '{}');
 		}
+	} else if (operation === 'executeSQL') {
+		endpoint = `/exec/sql`;
+		requestBody.sql = getStringParameter(this, 'sqlQuery', itemIndex);
+
+		// Handle parameters mode
+		const modeParams = this.getNodeParameter('modeParams', itemIndex, 'manual') as ExecuteMode;
+		if (modeParams === 'manual') {
+			const assignmentCollection = this.getNodeParameter(
+				'paramsSqlManual',
+				itemIndex,
+				{},
+			) as AssignmentCollectionValue;
+			requestBody.params = convertAssignmentCollectionToObject(assignmentCollection);
+		} else {
+			requestBody.params = getJsonParameter(this, 'paramsSqlJson', itemIndex, '{}');
+		}
+
+		const assignmentCollection_overridesSqlManual = this.getNodeParameter(
+			'overridesSqlManual',
+			itemIndex,
+			{},
+		) as AssignmentCollectionValue;
+		(requestBody.connection as IDataObject).overrides = convertAssignmentCollectionToObject(assignmentCollection_overridesSqlManual);
+
+	} else {
+		throw new NodeOperationError(this.getNode(), `Unsupported operation: ${operation}`, { itemIndex: itemIndex });
 	}
 
 	const isJsonOutput = responseFormat === 'application/json';
@@ -125,19 +145,20 @@ export async function execute(
 		this,
 		'POST',
 		endpoint,
-		body,
+		requestBody,
 		undefined,
 		requestOptions,
 	);
+	const responseBody = response.body;
 
 	// Handle response based on format
 	if (isJsonOutput) {
 		// JSON format - return in json field
 		let responseData: IDataObject;
-		if (typeof response === 'string') {
-			responseData = { data: response };
+		if (typeof responseBody === 'string') {
+			responseData = { data: responseBody };
 		} else {
-			responseData = (response as IDataObject) || {};
+			responseData = (responseBody as IDataObject) || {};
 		}
 
 		return {
@@ -146,9 +167,9 @@ export async function execute(
 		};
 	} else if (responseFormat === 'text/csv') {
 		// CSV format - return as text in json field
-		const csvText = Buffer.isBuffer(response)
-			? (response as Buffer).toString('utf-8')
-			: String(response);
+		const csvText = Buffer.isBuffer(responseBody)
+			? (responseBody as Buffer).toString('utf-8')
+			: String(responseBody);
 
 		return {
 			json: { data: csvText },
@@ -156,7 +177,7 @@ export async function execute(
 		};
 	} else if (responseFormat === 'application/vnd.apache.arrow.stream') {
 		// Binary formats (Arrow) - return in binary field
-		const buffer = Buffer.isBuffer(response) ? response : Buffer.from(String(response));
+		const buffer = Buffer.isBuffer(responseBody) ? responseBody : Buffer.from(String(responseBody));
 
 		const binaryData = await this.helpers.prepareBinaryData(
 			buffer,
@@ -176,5 +197,5 @@ export async function execute(
 		};
 	}
 
-	throw new NodeOperationError(this.getNode(), `Unrecognized responseFormat: ${responseFormat}`);
+	throw new NodeOperationError(this.getNode(), `Unrecognized responseFormat: ${responseFormat}`, { itemIndex: itemIndex });
 }
